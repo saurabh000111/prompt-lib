@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+
+{% block title %}Save Feedback - PromptLib{% endblock %}
+
+{% block content %}
+<header class="page-header">
+    <h1>Feedback Loop</h1>
+    <p>Help the library learn! Paste the prompt that successfully generated a feature, and the system will generalize it into a reusable template.</p>
+</header>
+
+<div class="feedback-layout">
+    <div class="card">
+        <form id="feedbackForm">
+            <div class="form-group">
+                <label for="fbRequirement">Original Requirement</label>
+                <input type="text" id="fbRequirement" name="fbRequirement" placeholder="E.g., I needed a login page..." required>
+            </div>
+            
+            <div class="form-group">
+                <label for="fbPrompt">Prompt Used (The prompt that worked)</label>
+                <textarea id="fbPrompt" name="fbPrompt" rows="8" placeholder="Paste the exact prompt that you fed to the coding agent..." required></textarea>
+            </div>
+            
+            <div class="form-group">
+                <label for="fbNotes">Implementation Notes (Optional)</label>
+                <textarea id="fbNotes" name="fbNotes" rows="3" placeholder="Any manual tweaks or constraints you had to add for it to work perfectly?"></textarea>
+            </div>
+            
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary" id="saveFeedbackBtn">
+                    <span class="btn-text">Save to Library</span>
+                    <span class="loader hidden"></span>
+                </button>
+            </div>
+        </form>
+    </div>
+    
+    <div id="feedbackResult" class="card fade-in hidden">
+        <div class="success-alert">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+            <div>
+                <h3>Prompt Saved Successfully!</h3>
+                <p>Added to library as: <strong id="savedTitle"></strong></p>
+            </div>
+        </div>
+        <a href="/library" class="btn btn-secondary mt-1rem">View in Library</a>
+    </div>
+</div>
+{% endblock %}

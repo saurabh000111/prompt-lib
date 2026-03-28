@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+
+{% block title %}Prompt Library - PromptLib{% endblock %}
+
+{% block content %}
+<header class="page-header">
+    <div class="header-split">
+        <div>
+            <h1>Library</h1>
+            <p>Browse and manage the stored prompt templates.</p>
+        </div>
+        <button class="btn btn-secondary" id="seedBtn">Seed Starter Prompts</button>
+    </div>
+</header>
+
+<div class="filters card">
+    <form method="GET" action="/library" class="filter-form">
+        <div class="filter-group">
+            <label>Domain:</label>
+            <div class="flex-wrap">
+                <a href="/library" class="chip {% if not selected_domain %}chip-active{% endif %}">All</a>
+                {% for d in domains %}
+                <a href="/library?domain={{ d }}" class="chip {% if selected_domain == d %}chip-active{% endif %}">{{ d }}</a>
+                {% endfor %}
+            </div>
+        </div>
+    </form>
+</div>
+
+<div class="prompt-grid">
+    {% for prompt in prompts %}
+    <div class="prompt-card card">
+        <div class="card-header">
+            <h3>{{ prompt.title }}</h3>
+            <span class="badge badge-{{ prompt.complexity }}">{{ prompt.complexity }}</span>
+        </div>
+        <p class="use-case">{{ prompt.use_case }}</p>
+        
+        <div class="card-meta">
+            <div class="meta-item">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+                <span>Usage: {{ prompt.usage_count }}</span>
+            </div>
+            <div class="meta-item">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+                <span>Success: {{ (prompt.success_rate * 100)|round|int }}%</span>
+            </div>
+            <div class="meta-item">
+                <span class="badge-subtle">{{ prompt.domain }}</span>
+            </div>
+        </div>
+        
+        <div class="tag-list">
+            {% for tag in prompt.tags[:4] %}
+            <span class="tag">#{{ tag }}</span>
+            {% endfor %}
+            {% if prompt.tags|length > 4 %}
+            <span class="tag">+{{ prompt.tags|length - 4 }}</span>
+            {% endif %}
+        </div>
+    </div>
+    {% else %}
+    <div class="empty-state card">
+        <div class="empty-icon">📂</div>
+        <h3>No Prompts Found</h3>
+        <p>The library is empty. Click "Seed Starter Prompts" to load the defaults.</p>
+    </div>
+    {% endfor %}
+</div>
+{% endblock %}

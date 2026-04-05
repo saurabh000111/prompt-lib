@@ -128,6 +128,25 @@ Avg Success Rate: [green]{int(s['avg_success_rate'] * 100)}%[/green]""", title="
         db.close()
 
 @app.command()
+def mode(set: Optional[str] = typer.Option(None, "--set", "-s", help="Set the mode: mcp, direct, auto")):
+    """Check or update the current feedback mode."""
+    if set:
+        try:
+            new_mode = set_feedback_mode(set)
+            console.print(f"✅ Feedback mode set to [bold cyan]{new_mode}[/bold cyan]")
+        except ValueError as e:
+            console.print(f"❌ [bold red]{e}[/bold red]")
+    else:
+        current = get_feedback_mode()
+        console.print(f"Current feedback mode: [bold cyan]{current}[/bold cyan]")
+        if current == "direct":
+            console.print("[yellow]MCP write tools are currently disabled. Using REST API for feedback.[/yellow]")
+        elif current == "mcp":
+            console.print("[green]Feedback is routed through the MCP server.[/green]")
+        else:
+            console.print("[green]Automatic mode: MCP preferred, REST fallback enabled.[/green]")
+
+@app.command()
 def save():
     """Save a successful prompt back to the library interactively."""
     db, repo, analyzer, _, _, feedback = get_services()

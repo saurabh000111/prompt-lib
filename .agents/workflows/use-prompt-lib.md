@@ -7,6 +7,20 @@ description: How to use the prompt library to find and save prompts
 This project includes a self-improving prompt library. Use it to find
 proven prompt templates for your tasks and to save successful prompts back.
 
+## Mode Awareness
+
+Before saving any feedback, check the current feedback mode. The system supports three modes:
+- `mcp`: Feedback MUST flow through the MCP server.
+- `direct`: MCP write tools are disabled; you MUST use the REST API.
+- `auto`: Both MCP and REST API are available.
+
+// turbo
+1. Check current mode:
+```bash
+curl http://127.0.0.1:8000/api/mode
+```
+Or use the MCP tool `get_current_mode()`.
+
 ## Finding a Prompt
 
 If you have access to the `prompt-lib` MCP server, use the

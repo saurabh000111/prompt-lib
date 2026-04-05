@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "prompt-lib": {
+      "command": "python",
+      "args": ["-m", "prompt_lib.mcp_server"],
+      "cwd": ".",
+      "env": {}
+    }
+  }
+}

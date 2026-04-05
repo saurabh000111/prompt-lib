@@ -1,162 +1,194 @@
-import json
+"""
+Prompt repository — CRUD operations using SQLAlchemy sessions.
+Same public interface as the original sqlite3 version.
+"""
 import logging
 from typing import List, Optional
+from sqlalchemy.orm import Session
+from sqlalchemy import func
+
 from prompt_lib.models import PromptCreateInput, PromptEntry, generate_uuid, current_time
-import sqlite3
+from prompt_lib.db.orm_models import PromptModel, PromptHistoryModel, UsageLogModel
 
 logger = logging.getLogger(__name__)
 
+
 class PromptRepository:
-    def __init__(self, db_conn: sqlite3.Connection):
-        self.db = db_conn
+    def __init__(self, db: Session):
+        self.db = db
 
     def create(self, input_data: PromptCreateInput, embedding: List[float] = None) -> PromptEntry:
-        entry = PromptEntry(
-            **input_data.model_dump(),
-            embedding=embedding or []
+        """Create a new prompt entry in the database."""
+        now = current_time()
+        new_id = generate_uuid()
+
+        db_prompt = PromptModel(
+            id=new_id,
+            version=1,
+            title=input_data.title,
+            prompt=input_data.prompt,
+            use_case=input_data.use_case,
+            tags=input_data.tags,
+            domain=input_data.domain,
+            complexity=input_data.complexity,
+            constraints=input_data.constraints,
+            embedding=embedding or [],
+            created_at=now,
+            updated_at=now,
+            usage_count=0,
+            success_rate=0.0,
+            source_ticket=input_data.source_ticket,
         )
-        
-        cursor = self.db.cursor()
-        cursor.execute('''
-            INSERT INTO prompts (id, version, title, prompt, use_case, tags, domain, complexity, constraints, embedding, created_at, updated_at, usage_count, success_rate, source_ticket)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ''', (
-            entry.id, entry.version, entry.title, entry.prompt, entry.use_case,
-            json.dumps(entry.tags), entry.domain, entry.complexity,
-            json.dumps(entry.constraints), json.dumps(entry.embedding),
-            entry.created_at, entry.updated_at, entry.usage_count, entry.success_rate, entry.source_ticket
-        ))
+        self.db.add(db_prompt)
         self.db.commit()
-        return self.get_by_id(entry.id)
+        self.db.refresh(db_prompt)
+        return self._model_to_entry(db_prompt)
 
     def get_by_id(self, prompt_id: str) -> Optional[PromptEntry]:
-        cursor = self.db.cursor()
-        cursor.execute("SELECT * FROM prompts WHERE id = ?", (prompt_id,))
-        row = cursor.fetchone()
-        return self._row_to_entry(row) if row else None
+        """Get a single prompt by its ID."""
+        row = self.db.query(PromptModel).filter(PromptModel.id == prompt_id).first()
+        return self._model_to_entry(row) if row else None
 
     def get_all(self, domain: str = None, tag: str = None) -> List[PromptEntry]:
-        cursor = self.db.cursor()
-        query = "SELECT * FROM prompts"
-        params = []
-        
+        """Get all prompts, optionally filtered by domain and/or tag."""
+        query = self.db.query(PromptModel)
+
         if domain:
-            query += " WHERE domain = ?"
-            params.append(domain)
-            
-        cursor.execute(query + " ORDER BY updated_at DESC", params)
-        rows = cursor.fetchall()
-        entries = [self._row_to_entry(row) for row in rows]
-        
+            query = query.filter(PromptModel.domain == domain)
+
+        query = query.order_by(PromptModel.updated_at.desc())
+        rows = query.all()
+        entries = [self._model_to_entry(row) for row in rows]
+
+        # Tag filtering (done in Python because tags is a JSON array)
         if tag:
             tag_lower = tag.lower()
-            return [e for e in entries if tag_lower in [t.lower() for t in e.tags]]
-            
+            entries = [e for e in entries if tag_lower in [t.lower() for t in e.tags]]
+
         return entries
 
     def update(self, prompt_id: str, updates: dict, new_embedding: List[float] = None) -> Optional[PromptEntry]:
-        existing = self.get_by_id(prompt_id)
-        if not existing:
+        """Update an existing prompt. Saves previous version to history."""
+        db_prompt = self.db.query(PromptModel).filter(PromptModel.id == prompt_id).first()
+        if not db_prompt:
             return None
 
-        # Save to history
-        self._save_history(existing)
+        # Save current version to history before updating
+        self._save_history(db_prompt)
 
-        new_version = existing.version + 1
-        now = current_time()
-        
-        # Merge updates
-        title = updates.get("title", existing.title)
-        prompt = updates.get("prompt", existing.prompt)
-        use_case = updates.get("use_case", existing.use_case)
-        tags = updates.get("tags", existing.tags)
-        domain = updates.get("domain", existing.domain)
-        complexity = updates.get("complexity", existing.complexity)
-        constraints = updates.get("constraints", existing.constraints)
-        embedding = new_embedding if new_embedding is not None else existing.embedding
+        # Apply updates
+        db_prompt.version = db_prompt.version + 1
+        db_prompt.updated_at = current_time()
+        db_prompt.title = updates.get("title", db_prompt.title)
+        db_prompt.prompt = updates.get("prompt", db_prompt.prompt)
+        db_prompt.use_case = updates.get("use_case", db_prompt.use_case)
+        db_prompt.tags = updates.get("tags", db_prompt.tags)
+        db_prompt.domain = updates.get("domain", db_prompt.domain)
+        db_prompt.complexity = updates.get("complexity", db_prompt.complexity)
+        db_prompt.constraints = updates.get("constraints", db_prompt.constraints)
+        if new_embedding is not None:
+            db_prompt.embedding = new_embedding
 
-        cursor = self.db.cursor()
-        cursor.execute('''
-            UPDATE prompts SET
-                version = ?, title = ?, prompt = ?, use_case = ?, tags = ?,
-                domain = ?, complexity = ?, constraints = ?, embedding = ?, updated_at = ?
-            WHERE id = ?
-        ''', (
-            new_version, title, prompt, use_case, json.dumps(tags),
-            domain, complexity, json.dumps(constraints), json.dumps(embedding), now, prompt_id
-        ))
         self.db.commit()
-        return self.get_by_id(prompt_id)
+        self.db.refresh(db_prompt)
+        return self._model_to_entry(db_prompt)
 
     def delete(self, prompt_id: str) -> bool:
-        cursor = self.db.cursor()
-        cursor.execute("DELETE FROM prompts WHERE id = ?", (prompt_id,))
+        """Delete a prompt by ID. Returns True if deleted."""
+        count = self.db.query(PromptModel).filter(PromptModel.id == prompt_id).delete()
         self.db.commit()
-        return cursor.rowcount > 0
+        return count > 0
 
     def log_usage(self, prompt_id: str, requirement: str) -> str:
+        """Log that a prompt was used for a requirement. Returns log ID."""
         log_id = generate_uuid()
-        now = current_time()
-        cursor = self.db.cursor()
-        cursor.execute('''
-            INSERT INTO usage_log (id, prompt_id, used_at, requirement, success)
-            VALUES (?, ?, ?, ?, NULL)
-        ''', (log_id, prompt_id, now, requirement))
-        
-        cursor.execute('UPDATE prompts SET usage_count = usage_count + 1 WHERE id = ?', (prompt_id,))
+        log_entry = UsageLogModel(
+            id=log_id,
+            prompt_id=prompt_id,
+            used_at=current_time(),
+            requirement=requirement,
+            success=None,
+        )
+        self.db.add(log_entry)
+
+        # Increment usage count
+        db_prompt = self.db.query(PromptModel).filter(PromptModel.id == prompt_id).first()
+        if db_prompt:
+            db_prompt.usage_count = db_prompt.usage_count + 1
+
         self.db.commit()
         return log_id
 
     def mark_usage_success(self, log_id: str, success: bool) -> None:
-        cursor = self.db.cursor()
-        cursor.execute('UPDATE usage_log SET success = ? WHERE id = ?', (1 if success else 0, log_id))
-        
-        # Recalculate success rate
-        cursor.execute('SELECT prompt_id FROM usage_log WHERE id = ?', (log_id,))
-        log = cursor.fetchone()
-        if log:
-            prompt_id = log['prompt_id']
-            cursor.execute('''
-                SELECT COUNT(*) as total, SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END) as successes
-                FROM usage_log WHERE prompt_id = ? AND success IS NOT NULL
-            ''', (prompt_id,))
-            stats = cursor.fetchone()
-            if stats and stats['total'] > 0:
-                rate = stats['successes'] / stats['total']
-                cursor.execute('UPDATE prompts SET success_rate = ? WHERE id = ?', (rate, prompt_id))
-        
+        """Mark a usage log entry as success/failure and recalculate success rate."""
+        log_entry = self.db.query(UsageLogModel).filter(UsageLogModel.id == log_id).first()
+        if not log_entry:
+            return
+
+        log_entry.success = 1 if success else 0
+
+        # Recalculate success rate for the prompt
+        prompt_id = log_entry.prompt_id
+        total = self.db.query(func.count(UsageLogModel.id)).filter(
+            UsageLogModel.prompt_id == prompt_id,
+            UsageLogModel.success.isnot(None)
+        ).scalar()
+        successes = self.db.query(func.count(UsageLogModel.id)).filter(
+            UsageLogModel.prompt_id == prompt_id,
+            UsageLogModel.success == 1
+        ).scalar()
+
+        if total and total > 0:
+            rate = successes / total
+            db_prompt = self.db.query(PromptModel).filter(PromptModel.id == prompt_id).first()
+            if db_prompt:
+                db_prompt.success_rate = rate
+
         self.db.commit()
 
     def get_stats(self) -> dict:
-        cursor = self.db.cursor()
-        cursor.execute('SELECT COUNT(*) as count FROM prompts')
-        total = cursor.fetchone()
-        
-        cursor.execute('SELECT COUNT(*) as count FROM usage_log')
-        usages = cursor.fetchone()
-        
-        cursor.execute('SELECT AVG(success_rate) as avg FROM prompts WHERE usage_count > 0')
-        avg = cursor.fetchone()
-        
+        """Get library-wide statistics."""
+        total_prompts = self.db.query(func.count(PromptModel.id)).scalar() or 0
+        total_usages = self.db.query(func.count(UsageLogModel.id)).scalar() or 0
+        avg_success = self.db.query(func.avg(PromptModel.success_rate)).filter(
+            PromptModel.usage_count > 0
+        ).scalar()
+
         return {
-            "total_prompts": total['count'] if total else 0,
-            "total_usages": usages['count'] if usages else 0,
-            "avg_success_rate": avg['avg'] if avg and avg['avg'] else 0.0
+            "total_prompts": total_prompts,
+            "total_usages": total_usages,
+            "avg_success_rate": avg_success if avg_success else 0.0,
         }
 
-    def _save_history(self, entry: PromptEntry):
-        cursor = self.db.cursor()
-        cursor.execute('''
-            INSERT INTO prompt_history (id, prompt_id, version, prompt, use_case, tags, changed_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        ''', (
-            generate_uuid(), entry.id, entry.version, entry.prompt,
-            entry.use_case, json.dumps(entry.tags), current_time()
-        ))
+    def _save_history(self, db_prompt: PromptModel) -> None:
+        """Save the current version of a prompt to the history table."""
+        history = PromptHistoryModel(
+            id=generate_uuid(),
+            prompt_id=db_prompt.id,
+            version=db_prompt.version,
+            prompt=db_prompt.prompt,
+            use_case=db_prompt.use_case,
+            tags=db_prompt.tags,
+            changed_at=current_time(),
+        )
+        self.db.add(history)
 
-    def _row_to_entry(self, row: sqlite3.Row) -> PromptEntry:
-        d = dict(row)
-        d['tags'] = json.loads(d['tags'])
-        d['constraints'] = json.loads(d['constraints'])
-        d['embedding'] = json.loads(d['embedding'])
-        return PromptEntry(**d)
+    def _model_to_entry(self, row: PromptModel) -> PromptEntry:
+        """Convert a SQLAlchemy PromptModel to a Pydantic PromptEntry."""
+        return PromptEntry(
+            id=row.id,
+            version=row.version,
+            title=row.title,
+            prompt=row.prompt,
+            use_case=row.use_case,
+            tags=row.tags if isinstance(row.tags, list) else [],
+            domain=row.domain,
+            complexity=row.complexity,
+            constraints=row.constraints if isinstance(row.constraints, list) else [],
+            embedding=row.embedding if isinstance(row.embedding, list) else [],
+            created_at=row.created_at,
+            updated_at=row.updated_at,
+            usage_count=row.usage_count,
+            success_rate=row.success_rate,
+            source_ticket=row.source_ticket,
+        )

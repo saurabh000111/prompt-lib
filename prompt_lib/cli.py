@@ -7,7 +7,8 @@ from typing import Optional
 import asyncio
 import os
 
-from prompt_lib.db.schema import init_db, get_db_connection
+from prompt_lib.config import get_feedback_mode, set_feedback_mode
+from prompt_lib.db.database import init_db, get_db
 from prompt_lib.db.repository import PromptRepository
 from prompt_lib.db.seed import SEED_PROMPTS
 from prompt_lib.embeddings.engine import get_embedding
@@ -22,18 +23,18 @@ console = Console()
 
 def get_services():
     init_db()
-    conn = get_db_connection()
-    repo = PromptRepository(conn)
+    db = get_db()
+    repo = PromptRepository(db)
     analyzer = RequirementAnalyzer()
     searcher = PromptSearcher(repo)
     refiner = PromptRefiner()
     feedback = FeedbackAgent()
-    return conn, repo, analyzer, searcher, refiner, feedback
+    return db, repo, analyzer, searcher, refiner, feedback
 
 @app.command()
 def seed():
     """Seed the database with 15 starter prompts."""
-    conn, repo, _, _, _, _ = get_services()
+    db, repo, _, _, _, _ = get_services()
     try:
         with console.status("[bold green]Seeding prompt library (this may take a moment to compute embeddings)..."):
             added = 0
@@ -43,12 +44,12 @@ def seed():
                 added += 1
         console.print(f"✅ [bold green]Seeded {added} prompts into the library.[/bold green]")
     finally:
-        conn.close()
+        db.close()
 
 @app.command()
 def list(domain: Optional[str] = typer.Option(None, "--domain", "-d"), tag: Optional[str] = typer.Option(None, "--tag", "-t")):
     """List all prompts in the library."""
-    conn, repo, _, _, _, _ = get_services()
+    db, repo, _, _, _, _ = get_services()
     try:
         prompts = repo.get_all(domain=domain, tag=tag)
         table = Table(title="Prompt Library")
@@ -66,12 +67,12 @@ def list(domain: Optional[str] = typer.Option(None, "--domain", "-d"), tag: Opti
         console.print(table)
         console.print(f"Total: {len(prompts)} prompts")
     finally:
-        conn.close()
+        db.close()
 
 @app.command()
 def search(query: str, limit: int = typer.Option(5, "--limit", "-l")):
     """Semantic search for prompts."""
-    conn, repo, analyzer, searcher, _, _ = get_services()
+    db, repo, analyzer, searcher, _, _ = get_services()
     try:
         with console.status("[bold blue]Searching library..."):
             structured = analyzer.analyze(query)
@@ -86,12 +87,12 @@ def search(query: str, limit: int = typer.Option(5, "--limit", "-l")):
             console.print(f"   Domain: {result.prompt.domain} | Tags: {', '.join(result.matched_tags)}")
             console.print(f"   Use case: {result.prompt.use_case[:100]}...\n")
     finally:
-        conn.close()
+        db.close()
 
 @app.command()
 def generate(requirement: str):
     """Generate a refined prompt from a requirement description."""
-    conn, repo, analyzer, searcher, refiner, _ = get_services()
+    db, repo, analyzer, searcher, refiner, _ = get_services()
     try:
         with console.status("[bold blue]Analyzing requirement & searching library..."):
             structured = analyzer.analyze(requirement)
@@ -111,12 +112,12 @@ def generate(requirement: str):
             
         console.print(f"✅ [bold green]Prompt written to {path}[/bold green]")
     finally:
-        conn.close()
+        db.close()
 
 @app.command()
 def stats():
     """Show library analytics."""
-    conn, repo, _, _, _, _ = get_services()
+    db, repo, _, _, _, _ = get_services()
     try:
         s = repo.get_stats()
         panel = Panel(f"""Total Prompts: [cyan]{s['total_prompts']}[/cyan]
@@ -124,12 +125,12 @@ Total Usages: [yellow]{s['total_usages']}[/yellow]
 Avg Success Rate: [green]{int(s['avg_success_rate'] * 100)}%[/green]""", title="Library Stats", expand=False)
         console.print(panel)
     finally:
-        conn.close()
+        db.close()
 
 @app.command()
 def save():
     """Save a successful prompt back to the library interactively."""
-    conn, repo, analyzer, _, _, feedback = get_services()
+    db, repo, analyzer, _, _, feedback = get_services()
     try:
         req = typer.prompt("Original Requirement")
         prompt_used = typer.prompt("Prompt Used")
@@ -143,7 +144,7 @@ def save():
             
         console.print(f"✅ [bold green]Saved '{entry.title}' to library![/bold green]")
     finally:
-        conn.close()
+        db.close()
 
 if __name__ == "__main__":
     app()

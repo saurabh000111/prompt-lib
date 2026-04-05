@@ -58,8 +58,7 @@ def startup_event():
 async def read_root(request: Request):
     conn, repo, _, _, _, _ = get_services()
     stats = repo.get_stats()
-    conn.close()
-    return templates.TemplateResponse("index.html", {"request": request, "stats": stats})
+    return templates.TemplateResponse(request=request, name="index.html", context={"stats": stats})
 
 @app.get("/library", response_class=HTMLResponse)
 async def view_library(request: Request, domain: str = None, tag: str = None):
@@ -71,8 +70,7 @@ async def view_library(request: Request, domain: str = None, tag: str = None):
     domains = list(set(p.domain for p in prompts))
     
     conn.close()
-    return templates.TemplateResponse("library.html", {
-        "request": request, 
+    return templates.TemplateResponse(request=request, name="library.html", context={
         "prompts": prompts,
         "stats": stats,
         "domains": domains,
@@ -81,7 +79,7 @@ async def view_library(request: Request, domain: str = None, tag: str = None):
 
 @app.get("/feedback", response_class=HTMLResponse)
 async def view_feedback(request: Request):
-    return templates.TemplateResponse("feedback.html", {"request": request})
+    return templates.TemplateResponse(request=request, name="feedback.html", context={})
 
 # -----------------------------------------------------------------
 # 🧱 REST API ROUTES 
